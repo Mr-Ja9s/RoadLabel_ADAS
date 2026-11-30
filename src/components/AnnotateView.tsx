@@ -2,6 +2,9 @@ import React, { useMemo, useState } from 'react';
 import {
   ADAClassId,
   ADAS_CLASSES,
+  AiInferenceSettings,
+  AiModelStatus,
+  BatchJobStatus,
   CLASS_BY_ID,
   GuidelinesData,
   ImageStatus,
@@ -20,8 +23,10 @@ import {
   EyeOff,
   FolderOpen,
   Images,
+  Layers,
   MapPin,
   RotateCcw,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -34,8 +39,14 @@ interface AnnotateViewProps {
   selectedBoxId: string | null;
   guidelines: GuidelinesData;
   isPreAnnotating: boolean;
+  preAnnotateLabel: string;
+  isRefiningSam2: boolean;
   isLoadingSamples: boolean;
   apiError: string | null;
+  aiNotice: string | null;
+  modelStatus: AiModelStatus | null;
+  aiSettings: AiInferenceSettings;
+  activeBatchJob: BatchJobStatus | null;
   canUndo: boolean;
   onSelectImage: (id: string) => void;
   onSelectClass: (cls: ADAClassId) => void;
@@ -48,6 +59,8 @@ interface AnnotateViewProps {
   onDeleteBox: (id: string) => void;
   onMarkReviewed: () => void;
   onPreAnnotate: () => void;
+  onRefineSelectedWithSam2: () => void;
+  onUpdateAiSettings: (patch: Partial<AiInferenceSettings>) => void;
   onUpdateMetadata: (meta: { latitude?: string; longitude?: string; condition?: WeatherCondition }) => void;
   onDeleteImage: (id: string) => void;
   onTriggerUpload: () => void;
@@ -56,7 +69,9 @@ interface AnnotateViewProps {
   onOpenSampleLibrary: () => void;
   onUndo: () => void;
   onDismissError: () => void;
+  onDismissNotice: () => void;
   onOpenGuidelines: () => void;
+  onOpenAiPipeline: () => void;
 }
 
 const STATUS_LABELS: Record<ImageStatus, { text: string; tone: string }> = {
@@ -72,8 +87,14 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
   selectedBoxId,
   guidelines,
   isPreAnnotating,
+  preAnnotateLabel,
+  isRefiningSam2,
   isLoadingSamples,
   apiError,
+  aiNotice,
+  modelStatus,
+  aiSettings,
+  activeBatchJob,
   canUndo,
   onSelectImage,
   onSelectClass,
@@ -86,6 +107,8 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
   onDeleteBox,
   onMarkReviewed,
   onPreAnnotate,
+  onRefineSelectedWithSam2,
+  onUpdateAiSettings,
   onUpdateMetadata,
   onDeleteImage,
   onTriggerUpload,
@@ -94,7 +117,9 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
   onOpenSampleLibrary,
   onUndo,
   onDismissError,
+  onDismissNotice,
   onOpenGuidelines,
+  onOpenAiPipeline,
 }) => {
   const [statusFilter, setStatusFilter] = useState<'all' | ImageStatus>('all');
   const [showLabels, setShowLabels] = useState(true);
@@ -125,6 +150,9 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
       width: b.width,
       height: b.height,
       reviewStatus: b.reviewStatus,
+      confidence: b.confidence,
+      refinedBySam2: b.refinedBySam2,
+      polygon: b.polygon,
     }));
   }, [activeImage]);
 
@@ -164,8 +192,8 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
       {images.length === 0 && (
         <div className="px-5 py-2 bg-gradient-to-r from-[#F59A1B] to-[#FF6F00] text-[#1A1A1A] flex items-center justify-between gap-4 text-xs shrink-0">
           <p className="font-medium truncate">
-            Indian ADAS Workstation Ready — Upload JPG/PNG frames or load 3 built-in Bengaluru,
-            Mumbai, and Pune dashcam scenes to test Gemini pre-annotation.
+            Indian ADAS Workstation Ready — Upload JPG/PNG frames or load built-in Bengaluru,
+            Mumbai, and Jaipur dashcam scenes to run local RF-DETR Nano detection.
           </p>
           <button
             type="button"
@@ -174,6 +202,33 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
             className="px-3 py-1 text-xs font-semibold bg-[#1A1A1A] text-[#FFFFFF] hover:bg-[#2C2C2C] rounded transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
           >
             {isLoadingSamples ? 'Loading...' : 'Load Sample Scenes'}
+          </button>
+        </div>
+      )}
+
+      {/* Active Batch Job Progress Strip */}
+      {activeBatchJob && (activeBatchJob.status === 'queued' || activeBatchJob.status === 'running') && (
+        <div className="px-5 py-1.5 bg-[#222222] border-b border-[#333333] flex items-center justify-between gap-4 text-xs shrink-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <span className="text-[#F59A1B] font-medium whitespace-nowrap">
+              Batch RF-DETR ({activeBatchJob.completed + activeBatchJob.failed}/{activeBatchJob.total})
+            </span>
+            <div className="h-1.5 flex-1 max-w-xs bg-[#1A1A1A] border border-[#333333] rounded-sm overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-[#F59A1B] to-[#FF6F00] transition-all duration-300"
+                style={{ width: `${activeBatchJob.progressPct}%` }}
+              />
+            </div>
+            <span className="font-mono text-[11px] text-[#B5B5B5] whitespace-nowrap">
+              {activeBatchJob.progressPct.toFixed(0)}%
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAiPipeline}
+            className="text-[11px] text-[#F59A1B] hover:underline whitespace-nowrap"
+          >
+            View Job Details
           </button>
         </div>
       )}
@@ -255,7 +310,7 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                     disabled={isLoadingSamples}
                     className="w-full py-2 px-3 text-xs font-medium text-[#E6E6E6] bg-transparent hover:bg-[#2C2C2C] border border-[#4A4A4A] rounded transition-colors disabled:opacity-50"
                   >
-                    {isLoadingSamples ? 'Loading Samples...' : 'Load 3 Sample Scenes'}
+                    {isLoadingSamples ? 'Loading Samples...' : 'Load Sample Scenes'}
                   </button>
                 )}
               </div>
@@ -375,7 +430,7 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
 
               {activeImage && (
                 <div className="min-w-0 flex items-center gap-2 text-xs">
-                  <span className="font-medium text-[#FFFFFF] truncate max-w-[200px] xl:max-w-[280px]">
+                  <span className="font-medium text-[#FFFFFF] truncate max-w-[170px] xl:max-w-[240px]">
                     {activeImage.filename}
                   </span>
                   <span className="text-[#4A4A4A]" aria-hidden="true">
@@ -394,7 +449,7 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
               )}
             </div>
 
-            {/* Primary Annotation Actions */}
+            {/* Primary Annotation & Local AI Actions */}
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -408,11 +463,27 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
               <button
                 type="button"
                 onClick={() => setShowLabels((v) => !v)}
-                title={showLabels ? 'Hide box labels' : 'Show box labels'}
+                title={showLabels ? 'Hide box labels & confidence' : 'Show box labels & confidence'}
                 className="p-1.5 text-[#B5B5B5] hover:text-[#FFFFFF] border border-[#4A4A4A] rounded bg-[#1A1A1A] transition-colors"
               >
                 {showLabels ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               </button>
+
+              {/* Inline Confidence Threshold Selector */}
+              <select
+                value={aiSettings.confidenceThreshold}
+                onChange={(e) =>
+                  onUpdateAiSettings({ confidenceThreshold: parseFloat(e.target.value) })
+                }
+                title="RF-DETR Nano minimum detection confidence"
+                className="bg-[#1A1A1A] border border-[#4A4A4A] rounded px-2 py-1 text-[11px] font-mono text-[#E6E6E6] focus:outline-none focus:border-[#EE6F0C] hidden xl:block"
+              >
+                {[0.2, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75].map((v) => (
+                  <option key={v} value={v}>
+                    Conf {Math.round(v * 100)}%
+                  </option>
+                ))}
+              </select>
 
               {activeImage && pendingAiCount > 0 && (
                 <button
@@ -439,25 +510,53 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
               <button
                 type="button"
                 onClick={onPreAnnotate}
-                disabled={!activeImage || isPreAnnotating}
+                disabled={!activeImage || isPreAnnotating || isRefiningSam2}
+                title={
+                  modelStatus?.backendOnline
+                    ? `Run local ${modelStatus.detectorModel} (${modelStatus.activeRuntime})`
+                    : 'Run local RF-DETR Nano detection (requires FastAPI backend)'
+                }
                 className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#1A1A1A] bg-[#EE6F0C] hover:bg-[#FF7F1A] disabled:opacity-40 rounded transition-colors whitespace-nowrap shrink-0"
               >
                 <Cpu className="w-3.5 h-3.5" />
-                <span>{isPreAnnotating ? 'Detecting...' : 'Pre-annotate with Gemini'}</span>
+                <span>{isPreAnnotating ? 'Detecting...' : 'Detect (RF-DETR)'}</span>
               </button>
             </div>
           </div>
 
-          {/* Inline Error Notification (if Gemini API or Upload returns an error) */}
+          {/* Inline Error Notification */}
           {apiError && (
             <div className="px-4 py-2 bg-[#3B1212] border-b border-[#7F1D1D] flex items-center justify-between gap-4 text-xs text-[#FECACA]">
-              <span>{apiError}</span>
+              <span className="truncate">{apiError}</span>
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenAiPipeline}
+                  className="text-[#F59A1B] hover:underline whitespace-nowrap"
+                >
+                  AI Pipeline Setup
+                </button>
+                <button
+                  type="button"
+                  onClick={onDismissError}
+                  className="text-[#FCA5A5] hover:text-white underline whitespace-nowrap"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Subtle Informational Notice (e.g. Cache Hit / Inference Time / COCO 7/10 reminder) */}
+          {aiNotice && !apiError && (
+            <div className="px-4 py-1.5 bg-[#242424] border-b border-[#333333] flex items-center justify-between gap-4 text-[11px] text-[#E6E6E6]">
+              <span className="truncate">{aiNotice}</span>
               <button
                 type="button"
-                onClick={onDismissError}
-                className="text-[#FCA5A5] hover:text-white underline whitespace-nowrap shrink-0"
+                onClick={onDismissNotice}
+                className="text-[#B5B5B5] hover:text-white whitespace-nowrap shrink-0"
               >
-                Dismiss
+                Close
               </button>
             </div>
           )}
@@ -471,7 +570,8 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
               boxes={canvasBoxes}
               selectedBoxId={selectedBoxId}
               activeClassId={activeClassId}
-              isPreAnnotating={isPreAnnotating}
+              isPreAnnotating={isPreAnnotating || isRefiningSam2}
+              preAnnotateLabel={preAnnotateLabel}
               showLabels={showLabels}
               onSelectBox={onSelectBox}
               onCreateBox={onCreateBox}
@@ -483,8 +583,8 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                     Import Indian Road Scenes
                   </h2>
                   <p className="text-xs text-[#B5B5B5] mt-1.5 leading-relaxed">
-                    Upload JPG or PNG dashcam frames to start labeling and Gemini pre-annotation, or
-                    pick from 8 built-in daytime, monsoon, and nighttime Indian road scenes.
+                    Upload JPG or PNG dashcam frames to start labeling and local RF-DETR Nano
+                    detection, or pick from 8 built-in daytime, monsoon, and nighttime scenes.
                   </p>
 
                   {/* Visual preview strip of sample scenes */}
@@ -614,6 +714,17 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                       <span>y: {selectedBox.y.toFixed(3)}</span>
                       <span>w: {selectedBox.width.toFixed(3)}</span>
                       <span>h: {selectedBox.height.toFixed(3)}</span>
+                      {typeof selectedBox.confidence === 'number' && (
+                        <span className="col-span-2 text-[#F59A1B] border-t border-[#2C2C2C] pt-1 mt-0.5">
+                          Conf: {(selectedBox.confidence * 100).toFixed(1)}%
+                          {selectedBox.rawLabel ? ` (${selectedBox.rawLabel})` : ''}
+                        </span>
+                      )}
+                      {selectedBox.refinedBySam2 && typeof selectedBox.maskScore === 'number' && (
+                        <span className="col-span-2 text-[#38BDF8]">
+                          SAM 2 Mask IoU: {(selectedBox.maskScore * 100).toFixed(1)}%
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5">
@@ -624,16 +735,29 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                           className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-semibold text-[#1A1A1A] bg-[#22C55E] hover:bg-[#4ADE80] rounded transition-colors"
                         >
                           <Check className="w-3.5 h-3.5" />
-                          <span>Accept AI Box</span>
+                          <span>Accept</span>
                         </button>
                       )}
                       <button
                         type="button"
+                        onClick={onRefineSelectedWithSam2}
+                        disabled={isRefiningSam2 || !modelStatus?.backendOnline || !modelStatus?.sam2Installed}
+                        title={
+                          modelStatus?.sam2Installed
+                            ? 'Tighten selected box using local SAM 2.1 Hiera Tiny mask'
+                            : 'Optional: install facebookresearch/sam2 in backend/.venv to enable'
+                        }
+                        className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-medium text-[#E6E6E6] bg-[#1A1A1A] hover:bg-[#2C2C2C] border border-[#4A4A4A] disabled:opacity-40 rounded transition-colors whitespace-nowrap"
+                      >
+                        <Layers className="w-3.5 h-3.5 text-[#38BDF8]" />
+                        <span>SAM 2</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => onDeleteBox(selectedBox.id)}
-                        className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-xs font-medium text-[#FDA4AF] bg-[#3B1212] hover:bg-[#5B1A1A] border border-[#7F1D1D] rounded transition-colors"
+                        className="flex items-center justify-center gap-1 py-1.5 px-2.5 text-xs font-medium text-[#FDA4AF] bg-[#3B1212] hover:bg-[#5B1A1A] border border-[#7F1D1D] rounded transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete</span>
                       </button>
                     </div>
                   </div>
@@ -656,7 +780,7 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                 <div className="flex-1 overflow-y-auto divide-y divide-[#2C2C2C]">
                   {activeImage.boxes.length === 0 ? (
                     <div className="p-4 text-xs text-[#B5B5B5]">
-                      No annotations yet. Drag on canvas or click Pre-annotate with Gemini.
+                      No annotations yet. Drag on canvas or click Detect (RF-DETR).
                     </div>
                   ) : (
                     activeImage.boxes.map((box, idx) => {
@@ -685,17 +809,27 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                               <p className="text-xs text-[#E6E6E6] truncate">
                                 {idx + 1}. {cls.label}
                               </p>
-                              <p
-                                className={`text-[10px] font-mono ${
-                                  box.reviewStatus === 'ai'
-                                    ? 'text-[#F59A1B]'
-                                    : box.reviewStatus === 'human-reviewed'
-                                      ? 'text-[#22C55E]'
-                                      : 'text-[#888888]'
-                                }`}
-                              >
-                                {provenanceLabel}
-                              </p>
+                              <div className="flex items-center gap-1.5 text-[10px] font-mono tabular-nums">
+                                <span
+                                  className={
+                                    box.reviewStatus === 'ai'
+                                      ? 'text-[#F59A1B]'
+                                      : box.reviewStatus === 'human-reviewed'
+                                        ? 'text-[#22C55E]'
+                                        : 'text-[#888888]'
+                                  }
+                                >
+                                  {provenanceLabel}
+                                </span>
+                                {typeof box.confidence === 'number' && (
+                                  <span className="text-[#B5B5B5]">
+                                    · {Math.round(box.confidence * 100)}%
+                                  </span>
+                                )}
+                                {box.refinedBySam2 && (
+                                  <span className="text-[#38BDF8]">· SAM2</span>
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -732,7 +866,7 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                 </div>
               </div>
 
-              {/* Frame Metadata Panel (Lat / Lon / Weather & Time-of-Day) */}
+              {/* Frame Metadata Panel (Lat / Lon / Weather & Time-of-Day + Inference Telemetry) */}
               <div className="p-3.5 bg-[#1C1C1C] space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold text-[#FFFFFF] flex items-center gap-1.5">
@@ -740,9 +874,25 @@ export const AnnotateView: React.FC<AnnotateViewProps> = ({
                     <span>Scene Metadata</span>
                   </h2>
                   <span className="text-[11px] font-mono tabular-nums text-[#B5B5B5]">
-                    {activeImage.usedGemini ? 'Auto-assisted' : 'Manual'}
+                    {activeImage.usedGemini ? 'AI-assisted' : 'Manual'}
                   </span>
                 </div>
+
+                {activeImage.aiModelName && (
+                  <div className="text-[10px] font-mono text-[#B5B5B5] bg-[#1A1A1A] border border-[#2E2E2E] rounded px-2 py-1 flex items-center justify-between gap-2">
+                    <span className="truncate flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-[#EE6F0C] shrink-0" />
+                      {activeImage.aiModelName}
+                    </span>
+                    <span className="shrink-0 text-[#F59A1B]">
+                      {activeImage.aiCached
+                        ? 'Cached'
+                        : activeImage.aiInferenceMs
+                          ? `${activeImage.aiInferenceMs.toFixed(0)}ms`
+                          : ''}
+                    </span>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>

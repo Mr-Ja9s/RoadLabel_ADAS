@@ -110,8 +110,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               Dataset Quality &amp; Velocity Dashboard
             </h1>
             <p className="text-xs text-[#B5B5B5] mt-1">
-              Live telemetry computed from IndexedDB annotations, Gemini pre-annotation audits, and
-              QA second-pass IoU checks.
+              Live telemetry computed from IndexedDB annotations, local RF-DETR Nano pre-annotation
+              audits, and QA second-pass IoU checks.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -243,10 +243,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="flex items-baseline justify-between mb-3">
                 <div>
                   <h2 className="text-sm font-semibold text-[#FFFFFF]">
-                    Gemini AI Box Disposition
+                    RF-DETR AI Box Disposition
                   </h2>
                   <p className="text-xs text-[#B5B5B5] mt-0.5">
-                    Human review outcome of all AI-proposed boxes
+                    Human review outcome of all locally detected AI boxes
                   </p>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-[#B5B5B5]">
@@ -256,8 +256,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
               {stats.totalAiGenerated === 0 ? (
                 <div className="py-6 text-center text-xs text-[#B5B5B5] bg-[#1A1A1A] border border-[#333333] rounded">
-                  Run &ldquo;Pre-annotate with Gemini&rdquo; on an image to track AI acceptance,
-                  edit, and deletion rates.
+                  Run &ldquo;Detect (RF-DETR)&rdquo; on an image to track AI acceptance, edit, and
+                  deletion rates.
                 </div>
               ) : (
                 <>
@@ -424,7 +424,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <div className="pt-3 border-t border-[#2C2C2C] text-xs text-[#B5B5B5]">
                       {stats.avgTimeAuto < stats.avgTimeManual ? (
                         <span>
-                          Gemini pre-annotation reduced mean frame labeling time by{' '}
+                          RF-DETR Nano pre-annotation reduced mean frame labeling time by{' '}
                           <span className="font-mono font-semibold text-[#22C55E]">
                             {(
                               ((stats.avgTimeManual - stats.avgTimeAuto) / stats.avgTimeManual) *

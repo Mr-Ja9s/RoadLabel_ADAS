@@ -229,8 +229,8 @@ export const GuidelinesView: React.FC<GuidelinesViewProps> = ({ guidelines, onSa
                   Sidebar Quick Summary
                 </label>
                 <p className="text-xs text-[#B5B5B5] mt-0.5">
-                  Shown directly in the left sidebar while annotating and passed as context to
-                  Gemini pre-annotation.
+                  Shown directly in the left sidebar while verifying RF-DETR Nano detections and
+                  drawing ground-truth boxes.
                 </p>
               </div>
               <textarea

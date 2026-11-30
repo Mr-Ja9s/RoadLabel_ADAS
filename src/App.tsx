@@ -2,12 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ADAClassId,
   ActiveTab,
+  AiInferenceSettings,
+  AiModelStatus,
+  BatchJobStatus,
   BoundingBox,
   CLASS_BY_SHORTCUT,
+  DEFAULT_AI_SETTINGS,
   DEFAULT_GUIDELINES,
+  DetectedBoxPayload,
   GuidelinesData,
   QABox,
   RoadImageRecord,
+  TrainingRunStatus,
   WeatherCondition,
 } from './types';
 import {
@@ -25,12 +31,24 @@ import {
   generateId,
   loadSampleRoadScenes,
   loadSingleSampleScene,
-  prepareImageForGemini,
   processImageBlob,
 } from './utils/imageUtils';
+import {
+  clearAiPredictionCache,
+  detectImageLocal,
+  fetchAiModelStatus,
+  fetchBatchJobStatus,
+  fetchTrainingRun,
+  fetchTrainingRuns,
+  refineBoxesWithSam2,
+  reloadAiModels,
+  startCustomTraining,
+  submitBatchDetectionJob,
+} from './utils/aiClient';
 import { QAMatchItem, computeDatasetQAReport } from './utils/iou';
 import { HomeView } from './components/HomeView';
 import { AnnotateView } from './components/AnnotateView';
+import { AiPipelineView } from './components/AiPipelineView';
 import { QAView } from './components/QAView';
 import { DashboardView } from './components/DashboardView';
 import { GuidelinesView } from './components/GuidelinesView';
@@ -43,6 +61,28 @@ interface UndoSnapshot {
   boxes: BoundingBox[];
   deletedAiCount: number;
   status: RoadImageRecord['status'];
+}
+
+function mapDetectedPayloadToBoxes(returned: DetectedBoxPayload[]): BoundingBox[] {
+  const now = Date.now();
+  return returned.map((b) => ({
+    id: generateId('ai'),
+    classId: b.class,
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    origin: 'ai',
+    reviewStatus: 'ai',
+    aiOutcome: 'pending',
+    confidence: b.confidence,
+    rawLabel: b.raw_label,
+    refinedBySam2: Boolean(b.refined_by_sam2),
+    maskScore: b.mask_score,
+    polygon: b.polygon,
+    createdAt: now,
+    updatedAt: now,
+  }));
 }
 
 export default function App() {
@@ -58,17 +98,49 @@ export default function App() {
   const [isLoadingSamples, setIsLoadingSamples] = useState(false);
   const [loadingSampleId, setLoadingSampleId] = useState<string | null>(null);
   const [isSampleModalOpen, setIsSampleModalOpen] = useState(false);
+
+  // Local Open-Source AI State (RF-DETR Nano + optional SAM 2 + Batch Queue + Training)
+  const [modelStatus, setModelStatus] = useState<AiModelStatus | null>(null);
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
+  const [aiSettings, setAiSettings] = useState<AiInferenceSettings>(DEFAULT_AI_SETTINGS);
   const [isPreAnnotating, setIsPreAnnotating] = useState(false);
+  const [preAnnotateLabel, setPreAnnotateLabel] = useState('Running Local RF-DETR Nano Inference');
+  const [isRefiningSam2, setIsRefiningSam2] = useState(false);
+  const [activeBatchJob, setActiveBatchJob] = useState<BatchJobStatus | null>(null);
+  const [isSubmittingBatch, setIsSubmittingBatch] = useState(false);
+  const [trainingRuns, setTrainingRuns] = useState<TrainingRunStatus[]>([]);
+  const [isStartingTraining, setIsStartingTraining] = useState(false);
+
   const [apiError, setApiError] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<UndoSnapshot[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imagesRef = useRef<RoadImageRecord[]>([]);
   imagesRef.current = images;
+  const mergedBatchItemsRef = useRef<Set<string>>(new Set());
 
-  // Hydrate images & guidelines from IndexedDB on initial mount; auto-seed 4 starter Indian road scenes once
+  const refreshModelStatus = useCallback(async () => {
+    setIsCheckingStatus(true);
+    try {
+      const status = await fetchAiModelStatus();
+      setModelStatus(status);
+      if (status.backendOnline) {
+        const runs = await fetchTrainingRuns().catch(() => []);
+        setTrainingRuns(runs);
+      }
+    } catch {
+      // fetchAiModelStatus returns structured offline JSON from server.ts; ignore transient network noise
+    } finally {
+      setIsCheckingStatus(false);
+    }
+  }, []);
+
+  // Hydrate images & guidelines from IndexedDB on initial mount + check local AI backend status
   useEffect(() => {
     let cancelled = false;
+    refreshModelStatus();
+
     (async () => {
       try {
         const [storedImages, storedGuidelines, seeded] = await Promise.all([
@@ -109,10 +181,11 @@ export default function App() {
         if (!cancelled) setIsHydrating(false);
       }
     })();
+
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshModelStatus]);
 
   // Persist helper for single image update
   const updateImageRecord = useCallback(
@@ -154,6 +227,72 @@ export default function App() {
     []
   );
 
+  // Poll active async batch detection job and merge completed detections into IndexedDB
+  useEffect(() => {
+    if (!activeBatchJob) return;
+    if (activeBatchJob.status !== 'queued' && activeBatchJob.status !== 'running') return;
+
+    const timer = window.setInterval(async () => {
+      try {
+        const nextStatus = await fetchBatchJobStatus(activeBatchJob.jobId);
+        setActiveBatchJob(nextStatus);
+
+        for (const item of nextStatus.results) {
+          const mergeKey = `${nextStatus.jobId}:${item.imageId}`;
+          if (item.status === 'completed' && !mergedBatchItemsRef.current.has(mergeKey)) {
+            mergedBatchItemsRef.current.add(mergeKey);
+            const newAiBoxes = mapDetectedPayloadToBoxes(item.boxes);
+            if (newAiBoxes.length > 0) {
+              updateImageRecord(item.imageId, (img) => {
+                const kept = img.boxes.filter((b) => b.reviewStatus !== 'ai');
+                return {
+                  ...img,
+                  boxes: [...kept, ...newAiBoxes],
+                  usedGemini: true,
+                  aiModelName: modelStatus?.detectorModel || 'RF-DETR Nano',
+                  aiRuntime: modelStatus?.activeRuntime,
+                  aiInferenceMs: item.inferenceMs,
+                  aiCached: item.cached,
+                  status: 'auto-labeled',
+                };
+              });
+            }
+          }
+        }
+
+        if (nextStatus.status !== 'queued' && nextStatus.status !== 'running') {
+          refreshModelStatus();
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 900);
+
+    return () => window.clearInterval(timer);
+  }, [activeBatchJob, modelStatus, refreshModelStatus, updateImageRecord]);
+
+  // Poll active custom training run
+  useEffect(() => {
+    const activeRun = trainingRuns.find(
+      (r) => r.status === 'preparing' || r.status === 'running' || r.status === 'exporting_onnx'
+    );
+    if (!activeRun) return;
+
+    const timer = window.setInterval(async () => {
+      try {
+        const updated = await fetchTrainingRun(activeRun.runId);
+        setTrainingRuns((prev) => prev.map((r) => (r.runId === updated.runId ? updated : r)));
+        if (updated.status === 'completed' || updated.status === 'failed') {
+          refreshModelStatus();
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    }, 2000);
+
+    return () => window.clearInterval(timer);
+  }, [trainingRuns, refreshModelStatus]);
+
   // Active labeling timer per image (ticks while viewing an image in Annotate tab)
   useEffect(() => {
     if (activeTab !== 'annotate' || !activeImageId) return;
@@ -183,7 +322,6 @@ export default function App() {
 
     return () => {
       window.clearInterval(timer);
-      // Flush current elapsed time when leaving image or tab
       const current = imagesRef.current.find((i) => i.id === activeImageId);
       if (current) {
         saveImage(current).catch(() => {});
@@ -274,7 +412,7 @@ export default function App() {
     }
   }, []);
 
-  // Open a sample scene from the Home gallery (select if already imported, otherwise import and open)
+  // Open a sample scene from the Home gallery
   const handleOpenSampleScene = useCallback(
     async (scene: SampleSceneDef) => {
       const existing = imagesRef.current.find((img) => img.filename === scene.filename);
@@ -536,92 +674,213 @@ export default function App() {
     [activeImageId]
   );
 
-  // Gemini Pre-Annotation API call
+  // Local Open-Source RF-DETR Nano Pre-Annotation (with optional SAM 2 & SHA-256 cache)
   const handlePreAnnotate = useCallback(async () => {
     if (!activeImageId) return;
     const activeImage = imagesRef.current.find((i) => i.id === activeImageId);
     if (!activeImage) return;
 
     setApiError(null);
+    setAiNotice(null);
+    setPreAnnotateLabel(
+      aiSettings.useSam2Refine
+        ? 'Running RF-DETR Nano + SAM 2.1 Refinement'
+        : 'Running Local RF-DETR Nano Inference'
+    );
     setIsPreAnnotating(true);
 
     try {
-      const { base64, mimeType } = await prepareImageForGemini(activeImage.blob);
-      const response = await fetch('/api/pre-annotate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: base64,
-          mimeType,
-          guidelinesSummary: guidelines.sidebarSummary,
-        }),
-      });
+      const payload = await detectImageLocal(activeImage, aiSettings);
+      const returned = Array.isArray(payload.boxes) ? payload.boxes : [];
 
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(
-          payload?.error || `Pre-annotation request failed with HTTP ${response.status}.`
-        );
-      }
-
-      const returned = Array.isArray(payload?.boxes) ? payload.boxes : [];
       if (returned.length === 0) {
-        setApiError(
-          'Gemini did not detect any objects matching the 10 ADAS classes in this frame. You can draw boxes manually.'
+        setAiNotice(
+          `${payload.model} (${payload.runtime}) found 0 objects above ${Math.round(
+            aiSettings.confidenceThreshold * 100
+          )}% confidence (${payload.cached ? 'cached' : `${payload.inferenceMs.toFixed(0)} ms`}). Try lowering confidence or draw manually.`
         );
+        refreshModelStatus();
         return;
       }
 
-      const now = Date.now();
-      const newAiBoxes: BoundingBox[] = returned.map(
-        (b: {
-          class: ADAClassId;
-          x: number;
-          y: number;
-          width: number;
-          height: number;
-          confidence?: number;
-        }) => ({
-          id: generateId('ai'),
-          classId: b.class,
-          x: b.x,
-          y: b.y,
-          width: b.width,
-          height: b.height,
-          origin: 'ai',
-          reviewStatus: 'ai',
-          aiOutcome: 'pending',
-          confidence: b.confidence,
-          createdAt: now,
-          updatedAt: now,
-        })
-      );
-
+      const newAiBoxes = mapDetectedPayloadToBoxes(returned);
       updateImageRecord(
         activeImage.id,
         (img) => {
-          // Keep existing human / human-reviewed boxes; replace unreviewed AI boxes cleanly
           const kept = img.boxes.filter((b) => b.reviewStatus !== 'ai');
           return {
             ...img,
             boxes: [...kept, ...newAiBoxes],
             usedGemini: true,
+            aiModelName: payload.model,
+            aiRuntime: payload.runtime,
+            aiInferenceMs: payload.inferenceMs,
+            aiCached: payload.cached,
             status: 'auto-labeled',
           };
         },
         true
       );
       setSelectedBoxId(null);
+
+      const cachePart = payload.cached ? 'cache hit' : `${payload.inferenceMs.toFixed(0)} ms`;
+      const samPart = payload.sam2Applied ? ` + SAM 2 (${payload.sam2Ms.toFixed(0)} ms)` : '';
+      const modeHint =
+        payload.weightsMode === 'coco_pretrained'
+          ? ' · COCO 7/10 mapped (fine-tune in AI Pipeline for auto-rickshaw/pothole/speed breaker)'
+          : ' · Custom 10-class weights';
+      setAiNotice(
+        `${payload.model} detected ${newAiBoxes.length} box${newAiBoxes.length === 1 ? '' : 'es'} via ${payload.runtime} (${cachePart}${samPart})${modeHint}`
+      );
+      refreshModelStatus();
     } catch (err) {
       setApiError(
         err instanceof Error
           ? err.message
-          : 'Unexpected network error calling Gemini pre-annotation.'
+          : 'Local AI inference failed. Check that FastAPI is running.'
       );
+      refreshModelStatus();
     } finally {
       setIsPreAnnotating(false);
     }
-  }, [activeImageId, guidelines.sidebarSummary, updateImageRecord]);
+  }, [activeImageId, aiSettings, refreshModelStatus, updateImageRecord]);
+
+  // Optional SAM 2.1 refinement for the currently selected bounding box
+  const handleRefineSelectedWithSam2 = useCallback(async () => {
+    if (!activeImageId || !selectedBoxId) return;
+    const activeImage = imagesRef.current.find((i) => i.id === activeImageId);
+    const targetBox = activeImage?.boxes.find((b) => b.id === selectedBoxId);
+    if (!activeImage || !targetBox) return;
+
+    setApiError(null);
+    setPreAnnotateLabel('Refining Selected Box with SAM 2.1 Hiera Tiny');
+    setIsRefiningSam2(true);
+
+    try {
+      const resp = await refineBoxesWithSam2(activeImage, [targetBox]);
+      const refined = resp.boxes[0];
+      if (!refined) return;
+
+      updateImageRecord(
+        activeImage.id,
+        (img) => ({
+          ...img,
+          boxes: img.boxes.map((b) =>
+            b.id === selectedBoxId
+              ? {
+                  ...b,
+                  x: refined.x,
+                  y: refined.y,
+                  width: refined.width,
+                  height: refined.height,
+                  refinedBySam2: true,
+                  maskScore: refined.maskScore,
+                  polygon: refined.polygon,
+                  reviewStatus: b.origin === 'ai' ? 'human-reviewed' : 'human',
+                  aiOutcome: b.origin === 'ai' ? 'edited' : b.aiOutcome,
+                  updatedAt: Date.now(),
+                }
+              : b
+          ),
+        }),
+        true
+      );
+      setAiNotice(
+        `SAM 2.1 refined box boundary in ${resp.inferenceMs.toFixed(0)} ms (mask IoU ${(refined.maskScore * 100).toFixed(1)}%).`
+      );
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'SAM 2 refinement failed.');
+    } finally {
+      setIsRefiningSam2(false);
+    }
+  }, [activeImageId, selectedBoxId, updateImageRecord]);
+
+  // Async Batch Detection submission
+  const handleStartBatchJob = useCallback(
+    async (scope: 'unlabeled' | 'all') => {
+      const targets =
+        scope === 'unlabeled'
+          ? imagesRef.current.filter((i) => i.status === 'unlabeled')
+          : imagesRef.current;
+      if (targets.length === 0) return;
+
+      setApiError(null);
+      setIsSubmittingBatch(true);
+      try {
+        const job = await submitBatchDetectionJob(targets, aiSettings);
+        setActiveBatchJob(job);
+      } catch (err) {
+        setApiError(err instanceof Error ? err.message : 'Could not start batch detection job.');
+      } finally {
+        setIsSubmittingBatch(false);
+      }
+    },
+    [aiSettings]
+  );
+
+  const handleClearCache = useCallback(async () => {
+    setApiError(null);
+    try {
+      const res = await clearAiPredictionCache();
+      setAiNotice(`Cleared ${res.clearedEntries} cached prediction entries.`);
+      refreshModelStatus();
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to clear prediction cache.');
+    }
+  }, [refreshModelStatus]);
+
+  const handleReloadModels = useCallback(async () => {
+    setApiError(null);
+    try {
+      await reloadAiModels();
+      setAiNotice('Reloaded local model registry and checked for custom fine-tuned checkpoints.');
+      refreshModelStatus();
+    } catch (err) {
+      setApiError(err instanceof Error ? err.message : 'Failed to reload local models.');
+    }
+  }, [refreshModelStatus]);
+
+  const handleStartTraining = useCallback(
+    async (config: {
+      runName: string;
+      epochs: number;
+      batchSize: number;
+      gradAccumSteps: number;
+      learningRate: number;
+      resolution: number;
+      exportOnnxAfterTrain: boolean;
+      onlyReviewed: boolean;
+    }) => {
+      const eligible = imagesRef.current.filter((img) =>
+        config.onlyReviewed ? img.status === 'reviewed' && img.boxes.length > 0 : img.boxes.length > 0
+      );
+      if (eligible.length < 2) {
+        setApiError('At least 2 labeled frames are required to create a train/valid split for fine-tuning.');
+        return;
+      }
+
+      setApiError(null);
+      setIsStartingTraining(true);
+      try {
+        const run = await startCustomTraining({
+          runName: config.runName,
+          epochs: config.epochs,
+          batchSize: config.batchSize,
+          gradAccumSteps: config.gradAccumSteps,
+          learningRate: config.learningRate,
+          resolution: config.resolution,
+          exportOnnxAfterTrain: config.exportOnnxAfterTrain,
+          images: eligible,
+        });
+        setTrainingRuns((prev) => [run, ...prev.filter((r) => r.runId !== run.runId)]);
+      } catch (err) {
+        setApiError(err instanceof Error ? err.message : 'Failed to launch RF-DETR Nano training.');
+      } finally {
+        setIsStartingTraining(false);
+      }
+    },
+    []
+  );
 
   // QA 10% Sampling
   const handleSampleQA = useCallback(async () => {
@@ -629,7 +888,6 @@ export default function App() {
     if (labeled.length === 0) return;
 
     const sampleSize = Math.max(1, Math.ceil(labeled.length * 0.1));
-    // Fisher-Yates shuffle on labeled IDs
     const ids = labeled.map((i) => i.id);
     for (let i = ids.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -664,7 +922,6 @@ export default function App() {
     [updateImageRecord]
   );
 
-  // QA discrepancy resolution: adopt Pass 2 geometry into Pass 1 ground truth
   const handleAdoptPass2Box = useCallback(
     (imageId: string, item: QAMatchItem) => {
       if (!item.pass2Box) return;
@@ -691,7 +948,6 @@ export default function App() {
             ),
           };
         }
-        // Extra box found in Pass 2 -> add to Pass 1
         const added: BoundingBox = {
           id: generateId('box'),
           classId: p2.classId,
@@ -757,7 +1013,6 @@ export default function App() {
         return;
       }
 
-      // 1-9 and 0 class shortcuts
       if (!e.ctrlKey && !e.metaKey && !e.altKey && CLASS_BY_SHORTCUT[e.key]) {
         const nextClass = CLASS_BY_SHORTCUT[e.key].id;
         setActiveClassId(nextClass);
@@ -767,14 +1022,12 @@ export default function App() {
         return;
       }
 
-      // Delete selected box
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedBoxId) {
         e.preventDefault();
         handleDeleteBox(selectedBoxId);
         return;
       }
 
-      // ArrowLeft / ArrowRight image navigation
       if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && imagesRef.current.length > 0) {
         e.preventDefault();
         const list = imagesRef.current;
@@ -804,6 +1057,7 @@ export default function App() {
   const navTabs: Array<{ id: ActiveTab; label: string }> = [
     { id: 'home', label: 'Home' },
     { id: 'annotate', label: 'Annotate' },
+    { id: 'ai', label: 'AI Pipeline' },
     { id: 'qa', label: 'QA Review' },
     { id: 'dashboard', label: 'Dashboard' },
     { id: 'guidelines', label: 'Guidelines' },
@@ -902,8 +1156,14 @@ export default function App() {
               selectedBoxId={selectedBoxId}
               guidelines={guidelines}
               isPreAnnotating={isPreAnnotating}
+              preAnnotateLabel={preAnnotateLabel}
+              isRefiningSam2={isRefiningSam2}
               isLoadingSamples={isLoadingSamples}
               apiError={apiError}
+              aiNotice={aiNotice}
+              modelStatus={modelStatus}
+              aiSettings={aiSettings}
+              activeBatchJob={activeBatchJob}
               canUndo={canUndo}
               onSelectImage={(id) => {
                 setActiveImageId(id);
@@ -919,6 +1179,8 @@ export default function App() {
               onDeleteBox={handleDeleteBox}
               onMarkReviewed={handleMarkReviewed}
               onPreAnnotate={handlePreAnnotate}
+              onRefineSelectedWithSam2={handleRefineSelectedWithSam2}
+              onUpdateAiSettings={(patch) => setAiSettings((prev) => ({ ...prev, ...patch }))}
               onUpdateMetadata={handleUpdateMetadata}
               onDeleteImage={handleDeleteImage}
               onTriggerUpload={() => fileInputRef.current?.click()}
@@ -927,7 +1189,31 @@ export default function App() {
               onOpenSampleLibrary={() => setIsSampleModalOpen(true)}
               onUndo={handleUndo}
               onDismissError={() => setApiError(null)}
+              onDismissNotice={() => setAiNotice(null)}
               onOpenGuidelines={() => setActiveTab('guidelines')}
+              onOpenAiPipeline={() => setActiveTab('ai')}
+            />
+          )}
+
+          {activeTab === 'ai' && (
+            <AiPipelineView
+              images={images}
+              modelStatus={modelStatus}
+              isCheckingStatus={isCheckingStatus}
+              aiSettings={aiSettings}
+              activeBatchJob={activeBatchJob}
+              isSubmittingBatch={isSubmittingBatch}
+              trainingRuns={trainingRuns}
+              isStartingTraining={isStartingTraining}
+              aiError={apiError}
+              onRefreshStatus={refreshModelStatus}
+              onUpdateSettings={(patch) => setAiSettings((prev) => ({ ...prev, ...patch }))}
+              onClearCache={handleClearCache}
+              onReloadModels={handleReloadModels}
+              onStartBatchJob={handleStartBatchJob}
+              onStartTraining={handleStartTraining}
+              onDismissError={() => setApiError(null)}
+              onGoToAnnotate={() => setActiveTab('annotate')}
             />
           )}
 

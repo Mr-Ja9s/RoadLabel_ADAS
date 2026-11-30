@@ -1,7 +1,6 @@
 import { RoadImageRecord, WeatherCondition } from '../types';
 
 const MAX_STORED_EDGE = 2400;
-const MAX_GEMINI_EDGE = 1280;
 const THUMB_WIDTH = 220;
 
 export function generateId(prefix = 'id'): string {
@@ -121,17 +120,19 @@ export async function processImageBlob(
   };
 }
 
+const MAX_INFERENCE_EDGE = 1280;
+
 /**
- * Downscales & JPEG-compresses any image before sending to the Gemini pre-annotation API
- * so even very large uploads stay well within API payload limits and respond quickly.
+ * Downscales & JPEG-compresses an image before sending to the local FastAPI AI backend
+ * (RF-DETR Nano + optional SAM 2) so even very large camera captures transfer swiftly.
  * Normalized [0..1] coordinates map back identically to the stored image.
  */
-export async function prepareImageForGemini(blob: Blob): Promise<{ base64: string; mimeType: string }> {
+export async function prepareImageForInference(blob: Blob): Promise<{ base64: string; mimeType: string }> {
   const img = await loadImageElement(blob);
   const w = img.naturalWidth || img.width;
   const h = img.naturalHeight || img.height;
   const longest = Math.max(w, h);
-  const ratio = Math.min(1, MAX_GEMINI_EDGE / longest);
+  const ratio = Math.min(1, MAX_INFERENCE_EDGE / longest);
   const outW = Math.max(1, Math.round(w * ratio));
   const outH = Math.max(1, Math.round(h * ratio));
 
@@ -146,7 +147,7 @@ export async function prepareImageForGemini(blob: Blob): Promise<{ base64: strin
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, outW, outH);
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
   const commaIdx = dataUrl.indexOf(',');
   return {
     base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,

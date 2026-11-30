@@ -6,3 +6,17 @@ coverage/
 *.log
 .env*
 !.env.example
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/cache/
+backend/datasets/
+backend/runs/
+backend/tmp/
+backend/models/*.pth
+backend/models/*.pt
+backend/models/*.onnx
+backend/models/custom/*.pth
+backend/models/custom/*.pt
+backend/models/custom/*.onnx
+*.pyc

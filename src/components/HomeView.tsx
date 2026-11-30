@@ -40,8 +40,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <div className="bg-linear-to-r from-[#F59A1B] to-[#FF6F00] text-[#1A1A1A] px-6 py-2.5">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
           <p className="font-medium">
-            Human-in-the-loop Indian road ADAS dataset workstation with Gemini Vision
-            pre-annotation, blind 10% IoU QA, and local IndexedDB persistence.
+            100% open-source Indian road ADAS workstation powered by local RF-DETR Nano, optional
+            SAM 2 refinement, ONNX Runtime, blind 10% IoU QA, and IndexedDB persistence.
           </p>
           <button
             type="button"
@@ -71,8 +71,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <p className="text-[15px] text-[#B5B5B5] leading-relaxed mt-5 max-w-[58ch]">
                 Create training-ready ADAS bounding box datasets across auto-rickshaws,
                 two-wheelers, stray cattle, waterlogged potholes, and urban junctions. Pre-label
-                frames with Gemini, refine on a precision HTML5 canvas, audit 10% blind QA passes,
-                and export directly to YOLO, COCO, or CSV.
+                frames locally with RF-DETR Nano (Apache-2.0) and optional SAM 2, fine-tune custom
+                weights on reviewed frames, audit 10% blind QA passes, and export to YOLO, COCO, or
+                CSV.
               </p>
             </div>
 
@@ -100,7 +101,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <span className="text-[#4A4A4A]" aria-hidden="true">
                   ·
                 </span>
-                <span>Gemini Pre-Annotation</span>
+                <span>Local RF-DETR Nano + SAM 2</span>
                 <span className="text-[#4A4A4A]" aria-hidden="true">
                   ·
                 </span>
@@ -214,12 +215,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <div className="p-6 flex-1 flex flex-col justify-between gap-5">
                 <div>
                   <h3 className="text-base font-semibold text-[#FFFFFF]">
-                    01. Gemini Pre-Annotation &amp; 10-Class Indian Taxonomy
+                    01. Local RF-DETR Nano Detection &amp; 10-Class Indian Taxonomy
                   </h3>
                   <p className="text-xs text-[#B5B5B5] leading-relaxed mt-1.5">
-                    Send any dashcam frame to Gemini for structured JSON bounding boxes, then
-                    verify, resize, or reclassify each box using single-keystroke shortcuts (`1–9`
-                    and `0`). Every accepted or edited AI box is tracked as human-reviewed.
+                    Run zero-cost local inference via FastAPI, OpenCV, and ONNX Runtime / PyTorch
+                    with confidence scores, optional SAM 2.1 mask tightening, and prediction
+                    caching. Verify or reclassify boxes with single-keystroke shortcuts (`1–9` and
+                    `0`), then fine-tune RF-DETR Nano on your reviewed Indian road scenes.
                   </p>
                 </div>
 
@@ -368,7 +370,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </h2>
             <p className="text-xs text-[#B5B5B5] mt-1.5 leading-relaxed">
               Four sample scenes are already loaded in your local browser IndexedDB. Open the
-              annotation canvas to test Gemini pre-annotation or upload your own JPG/PNG fleet
+              annotation canvas to run local RF-DETR Nano detection or upload your own JPG/PNG fleet
               captures.
             </p>
           </div>

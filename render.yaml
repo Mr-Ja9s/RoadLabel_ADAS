@@ -1,0 +1,80 @@
+# Render Blueprint for RoadLabel ADAS (Full-Stack: React/Express Frontend + FastAPI Open-Source AI Backend)
+# Docs: https://render.com/docs/blueprint-spec
+#
+# Recommended plan for the AI backend: Starter (512 MB can OOM when loading PyTorch + RF-DETR weights;
+# Standard 2 GB RAM is strongly recommended for reliable RF-DETR Nano inference on CPU).
+
+services:
+  # 1. Python FastAPI AI Inference Backend (RF-DETR Nano + optional ONNX + optional SAM 2)
+  - type: web
+    name: roadlabel-adas-ai
+    runtime: python
+    plan: standard
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements-render.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    autoDeploy: true
+    # Optional persistent disk so downloaded RF-DETR weights and custom checkpoints survive redeploys
+    # Uncomment if your Render plan supports Persistent Disks:
+    # disk:
+    #   name: roadlabel-models
+    #   mountPath: /opt/render/project/src/backend/models
+    #   sizeGB: 5
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.11"
+      - key: AI_BACKEND_HOST
+        value: "0.0.0.0"
+      - key: AI_DEVICE
+        value: "cpu"
+      - key: AI_RUNTIME
+        value: "auto"
+      - key: AI_USE_FP16
+        value: "false"
+      - key: AI_LOW_VRAM_MODE
+        value: "true"
+      - key: AI_INPUT_RESOLUTION
+        value: "384"
+      - key: AI_DEFAULT_CONFIDENCE
+        value: "0.35"
+      - key: AI_MAX_WORKERS
+        value: "1"
+      - key: AI_PRELOAD_ON_STARTUP
+        value: "false"
+      - key: RFDETR_CUSTOM_WEIGHTS
+        value: ""
+      - key: RFDETR_ONNX_PATH
+        value: ""
+      - key: SAM2_ENABLED
+        value: "false"
+      - key: SAM2_MODEL_ID
+        value: "facebook/sam2.1-hiera-tiny"
+      - key: SAM2_UNLOAD_AFTER_USE
+        value: "true"
+      - key: CELERY_ENABLED
+        value: "false"
+      - key: REDIS_URL
+        value: ""
+      - key: CORS_ORIGINS
+        value: "https://roadlabel-adas-web.onrender.com"
+      - key: AI_LOG_LEVEL
+        value: "INFO"
+
+  # 2. React + TypeScript Frontend + Express Proxy Server
+  - type: web
+    name: roadlabel-adas-web
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npx tsx server.ts
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: "production"
+      - key: AI_BACKEND_URL
+        fromService:
+          type: web
+          name: roadlabel-adas-ai
+          property: hostport

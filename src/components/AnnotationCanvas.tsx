@@ -10,6 +10,9 @@ export interface CanvasBox {
   width: number;
   height: number;
   reviewStatus?: BoxReviewStatus;
+  confidence?: number;
+  refinedBySam2?: boolean;
+  polygon?: number[][];
   badgeText?: string;
   dashed?: boolean;
   dimmed?: boolean;
@@ -29,6 +32,7 @@ interface AnnotationCanvasProps {
   activeClassId: ADAClassId;
   readOnly?: boolean;
   isPreAnnotating?: boolean;
+  preAnnotateLabel?: string;
   showLabels?: boolean;
   onSelectBox?: (id: string | null) => void;
   onCreateBox?: (rect: { x: number; y: number; width: number; height: number; classId: ADAClassId }) => void;
@@ -69,6 +73,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
   activeClassId,
   readOnly = false,
   isPreAnnotating = false,
+  preAnnotateLabel = 'Running Local RF-DETR Nano Inference',
   showLabels = true,
   onSelectBox,
   onCreateBox,
@@ -386,7 +391,24 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
         ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
       }
 
-      // Compact rectangular label tag
+      // Optional SAM 2 segmentation mask contour overlay
+      if (box.polygon && box.polygon.length >= 3) {
+        ctx.beginPath();
+        box.polygon.forEach((pt, idx) => {
+          const px = offsetX + pt[0] * dispW;
+          const py = offsetY + pt[1] * dispH;
+          if (idx === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        });
+        ctx.closePath();
+        ctx.fillStyle = hexToRgba(cls.color, isSelected ? 0.22 : 0.11);
+        ctx.fill();
+        ctx.strokeStyle = hexToRgba(cls.color, 0.85);
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      }
+
+      // Compact rectangular label tag with provenance + confidence score
       if (showLabels) {
         const suffix =
           box.badgeText ??
@@ -397,7 +419,14 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
               : box.reviewStatus === 'human'
                 ? 'H'
                 : '');
-        const labelText = suffix ? `${cls.label} · ${suffix}` : cls.label;
+        const confText =
+          typeof box.confidence === 'number' && Number.isFinite(box.confidence)
+            ? ` ${Math.round(box.confidence * 100)}%`
+            : '';
+        const samTag = box.refinedBySam2 ? ' · SAM2' : '';
+        const labelText = suffix
+          ? `${cls.label} · ${suffix}${confText}${samTag}`
+          : `${cls.label}${confText}`;
         ctx.font = '600 11px "JetBrains Mono", monospace';
         const metrics = ctx.measureText(labelText);
         const tagPadX = 6;
@@ -889,7 +918,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
             )}
           </div>
 
-          {/* Gemini Pre-Annotation Scanning State */}
+          {/* Local Open-Source AI Inference Scanning State */}
           {isPreAnnotating && (
             <div className="absolute inset-0 bg-[#1A1A1A]/65 backdrop-blur-[1px] flex flex-col items-center justify-center pointer-events-auto z-20">
               <div className="absolute inset-0 overflow-hidden pointer-events-none">
@@ -898,9 +927,9 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
               <div className="bg-[#222222] border border-[#4A4A4A] rounded-md px-5 py-3.5 flex items-center gap-3.5">
                 <div className="w-4 h-4 border-2 border-[#EE6F0C] border-t-transparent rounded-full animate-spin shrink-0" />
                 <div>
-                  <p className="text-sm font-medium text-[#FFFFFF]">Running Gemini Pre-Annotation</p>
+                  <p className="text-sm font-medium text-[#FFFFFF]">{preAnnotateLabel}</p>
                   <p className="text-xs text-[#B5B5B5]">
-                    Detecting Indian road objects across 10 ADAS classes...
+                    OpenCV preprocessing + local open-source neural inference...
                   </p>
                 </div>
               </div>

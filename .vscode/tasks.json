@@ -1,0 +1,79 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "RoadLabel ADAS: Start FastAPI AI Backend",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/uvicorn.exe",
+      "args": [
+        "app.main:app",
+        "--app-dir",
+        "backend",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8001"
+      ],
+      "linux": {
+        "command": "${workspaceFolder}/backend/.venv/bin/uvicorn"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "roadlabel"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "RoadLabel ADAS: Start Frontend & Proxy (Port 3000)",
+      "type": "shell",
+      "command": "npm",
+      "args": ["run", "dev"],
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "roadlabel"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "RoadLabel ADAS: Start Celery Worker (Redis)",
+      "type": "shell",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/celery.exe",
+      "args": [
+        "-A",
+        "app.celery_app:celery_app",
+        "worker",
+        "--workdir",
+        "backend",
+        "--pool=threads",
+        "--concurrency=2",
+        "--loglevel=info"
+      ],
+      "linux": {
+        "command": "${workspaceFolder}/backend/.venv/bin/celery"
+      },
+      "isBackground": true,
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "group": "roadlabel"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "RoadLabel ADAS: Start Full Stack",
+      "dependsOn": [
+        "RoadLabel ADAS: Start FastAPI AI Backend",
+        "RoadLabel ADAS: Start Frontend & Proxy (Port 3000)"
+      ],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    }
+  ]
+}
