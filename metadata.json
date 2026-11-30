@@ -1,0 +1,6 @@
+{
+  "name": "RoadLabel ADAS",
+  "description": "Human-in-the-loop image annotation and QA workstation for Indian road scenes and ADAS training datasets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
