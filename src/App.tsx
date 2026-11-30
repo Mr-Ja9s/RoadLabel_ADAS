@@ -29,6 +29,7 @@ import {
   processImageBlob,
 } from './utils/imageUtils';
 import { QAMatchItem, computeDatasetQAReport } from './utils/iou';
+import { HomeView } from './components/HomeView';
 import { AnnotateView } from './components/AnnotateView';
 import { QAView } from './components/QAView';
 import { DashboardView } from './components/DashboardView';
@@ -45,7 +46,7 @@ interface UndoSnapshot {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('annotate');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [images, setImages] = useState<RoadImageRecord[]>([]);
   const [activeImageId, setActiveImageId] = useState<string | null>(null);
   const [activeClassId, setActiveClassId] = useState<ADAClassId>('car');
@@ -272,6 +273,21 @@ export default function App() {
       setLoadingSampleId(null);
     }
   }, []);
+
+  // Open a sample scene from the Home gallery (select if already imported, otherwise import and open)
+  const handleOpenSampleScene = useCallback(
+    async (scene: SampleSceneDef) => {
+      const existing = imagesRef.current.find((img) => img.filename === scene.filename);
+      if (existing) {
+        setActiveImageId(existing.id);
+        setSelectedBoxId(null);
+        setActiveTab('annotate');
+        return;
+      }
+      await handleAddSingleSample(scene);
+    },
+    [handleAddSingleSample]
+  );
 
   // Box CRUD operations
   const handleCreateBox = useCallback(
@@ -786,6 +802,7 @@ export default function App() {
   );
 
   const navTabs: Array<{ id: ActiveTab; label: string }> = [
+    { id: 'home', label: 'Home' },
     { id: 'annotate', label: 'Annotate' },
     { id: 'qa', label: 'QA Review' },
     { id: 'dashboard', label: 'Dashboard' },
@@ -815,14 +832,14 @@ export default function App() {
         {/* Zone 1: Single-element brand wordmark */}
         <button
           type="button"
-          onClick={() => setActiveTab('annotate')}
+          onClick={() => setActiveTab('home')}
           className="text-base font-bold tracking-tight text-[#FFFFFF] whitespace-nowrap shrink-0 hover:text-[#EE6F0C] transition-colors"
           style={{ fontFamily: 'var(--font-display)' }}
         >
           RoadLabel ADAS
         </button>
 
-        {/* Zone 2: 5 concise single-line text nav links */}
+        {/* Zone 2: Concise single-line text nav links */}
         <nav className="flex items-center gap-6 h-full overflow-x-auto">
           {navTabs.map((tab) => {
             const isActive = activeTab === tab.id;
@@ -867,6 +884,16 @@ export default function App() {
         </div>
       ) : (
         <>
+          {activeTab === 'home' && (
+            <HomeView
+              images={images}
+              qaReport={qaReport}
+              onNavigate={setActiveTab}
+              onTriggerUpload={() => fileInputRef.current?.click()}
+              onOpenSampleScene={handleOpenSampleScene}
+            />
+          )}
+
           {activeTab === 'annotate' && (
             <AnnotateView
               images={images}

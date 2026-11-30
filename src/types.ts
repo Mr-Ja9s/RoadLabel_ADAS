@@ -137,7 +137,7 @@ export const DEFAULT_GUIDELINES: GuidelinesData = {
   updatedAt: Date.now(),
 };
 
-export type ActiveTab = 'annotate' | 'qa' | 'dashboard' | 'guidelines' | 'export';
+export type ActiveTab = 'home' | 'annotate' | 'qa' | 'dashboard' | 'guidelines' | 'export';
 
 export function formatDuration(totalSeconds: number): string {
   const sec = Math.max(0, Math.round(totalSeconds));
