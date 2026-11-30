@@ -893,7 +893,7 @@ export const Adas3DScene: React.FC = () => {
   }, []);
 
   return (
-    <div className="relative w-full h-[520px] lg:h-[580px] bg-[#1A1A1A] border border-[#333333] rounded-md overflow-hidden">
+    <div className="relative w-full h-130 lg:h-145 bg-[#1A1A1A] border border-[#333333] rounded-md overflow-hidden">
       {/* Isolated WebGL mount container */}
       {webglFallback ? (
         <div className="w-full h-full relative">
@@ -903,7 +903,7 @@ export const Adas3DScene: React.FC = () => {
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#1A1A1A]/85 via-transparent to-transparent flex items-end p-6">
+          <div className="absolute inset-0 bg-linear-to-t from-[#1A1A1A]/85 via-transparent to-transparent flex items-end p-6">
             <p className="text-xs text-[#E6E6E6]">
               WebGL context unavailable — showing static 3D perception render.
             </p>

@@ -37,8 +37,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   return (
     <div className="flex-1 overflow-y-auto bg-[#1A1A1A] text-[#FFFFFF]">
       {/* Announcement Banner: exact #F59A1B -> #FF6F00 orange gradient */}
-      <div className="bg-gradient-to-r from-[#F59A1B] to-[#FF6F00] text-[#1A1A1A] px-6 py-2.5">
-        <div className="max-w-[1280px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div className="bg-linear-to-r from-[#F59A1B] to-[#FF6F00] text-[#1A1A1A] px-6 py-2.5">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
           <p className="font-medium">
             Human-in-the-loop Indian road ADAS dataset workstation with Gemini Vision
             pre-annotation, blind 10% IoU QA, and local IndexedDB persistence.
@@ -54,7 +54,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </div>
 
       {/* Main Content Container */}
-      <div className="max-w-[1280px] mx-auto px-6 py-12 space-y-20">
+      <div className="max-w-7xl mx-auto px-6 py-12 space-y-20">
         {/* SECTION 1: HERO (2-column asymmetric split, items-stretch) */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-between py-2">
@@ -119,7 +119,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 src="/src/assets/images/hero_adas_vehicle_3d_1796063037348.jpg"
                 alt="3D studio render of an ADAS test vehicle with roof-mounted LiDAR sensor rig projecting calibration arcs"
                 referrerPolicy="no-referrer"
-                className="w-full h-full object-cover min-h-[300px]"
+                className="w-full h-full object-cover min-h-75"
               />
             </div>
           </div>
@@ -203,7 +203,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
             {/* Bento Card 1 (7 cols): 3D Indian Road Diorama + 10-Class Taxonomy */}
             <article className="lg:col-span-7 bg-[#222222] border border-[#333333] rounded-md overflow-hidden flex flex-col">
-              <div className="aspect-[16/9] bg-[#1A1A1A] overflow-hidden border-b border-[#333333]">
+              <div className="aspect-video bg-[#1A1A1A] overflow-hidden border-b border-[#333333]">
                 <img
                   src="/src/assets/images/pipeline_indian_road_3d_1796063039544.jpg"
                   alt="Isometric 3D Indian urban road diorama showing auto-rickshaw, two-wheeler, car, pedestrian, and speed breaker in luminous bounding cuboids"
@@ -227,7 +227,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   {ADAS_CLASSES.map((cls) => (
                     <div key={cls.id} className="flex items-center gap-2 text-[11px]">
                       <span
-                        className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                        className="w-2.5 h-2.5 rounded-xs shrink-0"
                         style={{ backgroundColor: cls.color }}
                       />
                       <span className="text-[#E6E6E6] truncate">{cls.label}</span>
@@ -239,7 +239,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
             {/* Bento Card 2 (5 cols): 3D IoU Spatial Calibration Visual */}
             <article className="lg:col-span-5 bg-[#222222] border border-[#333333] rounded-md overflow-hidden flex flex-col">
-              <div className="aspect-[16/9] bg-[#1A1A1A] overflow-hidden border-b border-[#333333]">
+              <div className="aspect-video bg-[#1A1A1A] overflow-hidden border-b border-[#333333]">
                 <img
                   src="/src/assets/images/qa_iou_geometry_3d_1796063039445.jpg"
                   alt="3D visualization of two overlapping geometric bounding cuboids demonstrating Intersection-over-Union alignment"
